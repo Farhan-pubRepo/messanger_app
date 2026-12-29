@@ -1,3 +1,4 @@
+import PropTypes from "prop-types";
 import { useSocketContext } from "../../context/SocketContext";
 import useConversation from "../../zustand/useConversation";
 import Avatar from "../Avatar";
@@ -38,4 +39,14 @@ const Conversation = ({ conversation, lastIdx, emoji }) => {
 		</>
 	);
 };
+Conversation.propTypes = {
+	conversation: PropTypes.shape({
+		_id: PropTypes.string.isRequired,
+		fullName: PropTypes.string.isRequired,
+		profilePic: PropTypes.string,
+	}).isRequired,
+	lastIdx: PropTypes.bool.isRequired,
+	emoji: PropTypes.string,
+};
+
 export default Conversation;
