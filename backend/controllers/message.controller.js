@@ -7,6 +7,7 @@ import {
 	isAIConfigured,
 	notConfiguredMessage,
 } from "../services/ai.service.js";
+import { deliverAIMessage } from "../services/aiMessenger.js";
 
 export const sendMessage = async (req, res) => {
 	try {
@@ -59,21 +60,8 @@ export const sendMessage = async (req, res) => {
  * delivered to the user as a chat message instead.
  */
 const replyAsAI = async ({ conversation, aiUserId, humanId }) => {
-	const deliver = async (text) => {
-		const aiMessage = new Message({
-			senderId: aiUserId,
-			receiverId: humanId,
-			message: text,
-		});
-
-		conversation.messages.push(aiMessage._id);
-		await Promise.all([conversation.save(), aiMessage.save()]);
-
-		const humanSocketId = getReceiverSocketId(humanId);
-		if (humanSocketId) {
-			io.to(humanSocketId).emit("newMessage", aiMessage);
-		}
-	};
+	const deliver = (text) =>
+		deliverAIMessage({ conversation, aiUserId, humanId, text });
 
 	try {
 		if (!(await isAIConfigured())) {
