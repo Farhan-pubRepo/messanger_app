@@ -18,7 +18,7 @@ const PROVIDER = (process.env.AI_PROVIDER || "ollama").toLowerCase();
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST || "http://localhost:11434";
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3.1:8b";
-const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || "claude-opus-5";
+const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || "claude-opus-5-5";
 
 // Upper bound on model calls per reply. Each round can run tools; the last
 // round is sent without tools so the model has to answer in text.
@@ -192,7 +192,7 @@ export const runAnthropicLoop = async ({
 
 	for (let round = 1; round <= maxRounds; round++) {
 		const lastRound = round === maxRounds;
-		const response = await client.messages.create({
+		const response = await client.beta.messages.create({
 			model,
 			max_tokens: 16000,
 			system: SYSTEM_PROMPT,
@@ -201,6 +201,10 @@ export const runAnthropicLoop = async ({
 			tools,
 			// On the final round the model must answer instead of calling tools.
 			...(lastRound ? { tool_choice: { type: "none" } } : {}),
+			// If a safety classifier declines, the API retries on a fallback
+			// model inside the same call instead of returning nothing.
+			betas: ["server-side-fallback-2026-07-01"],
+			fallbacks: "default",
 			messages,
 		});
 
