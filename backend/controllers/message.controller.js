@@ -69,7 +69,7 @@ const replyAsAI = async ({ conversation, aiUserId, humanId }) => {
 			return;
 		}
 
-		const reply = await generateAIReply(conversation, aiUserId);
+		const reply = await generateAIReply(conversation, aiUserId, humanId);
 		await deliver(reply);
 	} catch (error) {
 		console.log("Error generating AI reply: ", error.message);
