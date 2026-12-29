@@ -9,6 +9,7 @@ import userRoutes from "./routes/user.routes.js";
 
 import connectToMongoDB from "./db/connectToMongoDB.js";
 import { app, server } from "./socket/socket.js";
+import { startReminderScheduler } from "./services/reminder.scheduler.js";
 
 dotenv.config();
 
@@ -28,7 +29,8 @@ app.get("*", (req, res) => {
 	res.sendFile(path.join(__dirname, "frontend", "dist", "index.html"));
 });
 
-server.listen(PORT, () => {
-	connectToMongoDB();
+server.listen(PORT, async () => {
+	await connectToMongoDB();
+	startReminderScheduler();
 	console.log(`Server Running on port ${PORT}`);
 });
