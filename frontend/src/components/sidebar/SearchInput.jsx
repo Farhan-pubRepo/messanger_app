@@ -1,51 +1,46 @@
-import { IoSearchSharp } from "react-icons/io5";
-import { IoClose } from "react-icons/io5";
-import useConversation from "../../zustand/useConversation";
-import useGetConversations from "../../hooks/useGetConversations";
+import { IoClose, IoSearchSharp } from "react-icons/io5";
+import { sortContacts } from "../../utils/chatState";
 import { matchesSearch } from "../../utils/searchConversations";
+import useChat from "../../zustand/useChat";
 
 /**
- * Filters the sidebar as you type. Submitting (Enter or the button) opens the
- * first match, so the keyboard path still works without touching the mouse.
+ * Filters the sidebar as you type. Pressing Enter opens the first match, so
+ * the keyboard path still works without touching the mouse.
  */
 const SearchInput = () => {
-	const { search, setSearch, setSelectedConversation } = useConversation();
-	const { conversations } = useGetConversations();
+	const { search, setSearch, select } = useChat();
 
 	const handleSubmit = (e) => {
 		e.preventDefault();
-		const first = conversations.find((c) => matchesSearch(c, search));
+		if (!search.trim()) return;
+		const first = sortContacts(useChat.getState().contacts).find((c) => matchesSearch(c, search));
 		if (first) {
-			setSelectedConversation(first);
+			select(first._id);
 			setSearch("");
 		}
 	};
 
 	return (
-		<form onSubmit={handleSubmit} className='flex items-center gap-2'>
-			<label className='relative flex-1'>
-				<input
-					type='text'
-					placeholder='Search…'
-					className='input input-bordered rounded-full w-full pr-9'
-					value={search}
-					onChange={(e) => setSearch(e.target.value)}
-					aria-label='Search people'
-				/>
-				{search && (
-					<button
-						type='button'
-						onClick={() => setSearch("")}
-						className='absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white'
-						aria-label='Clear search'
-					>
-						<IoClose className='w-5 h-5' />
-					</button>
-				)}
-			</label>
-			<button type='submit' className='btn btn-circle bg-sky-500 text-white' aria-label='Search'>
-				<IoSearchSharp className='w-6 h-6 outline-none' />
-			</button>
+		<form onSubmit={handleSubmit} role='search' className='relative mx-4 mb-2'>
+			<IoSearchSharp className='pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base-content/60' />
+			<input
+				type='text'
+				placeholder='Search people'
+				className='field bg-base-200 pl-10 pr-10'
+				value={search}
+				onChange={(e) => setSearch(e.target.value)}
+				aria-label='Search people'
+			/>
+			{search && (
+				<button
+					type='button'
+					onClick={() => setSearch("")}
+					className='icon-button absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 text-lg'
+					aria-label='Clear search'
+				>
+					<IoClose />
+				</button>
+			)}
 		</form>
 	);
 };

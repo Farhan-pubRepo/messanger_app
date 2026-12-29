@@ -1,5 +1,5 @@
-/* eslint-disable react/prop-types */
 import { useState } from "react";
+import PropTypes from "prop-types";
 
 /**
  * Avatar with a local fallback.
@@ -9,17 +9,17 @@ import { useState } from "react";
  * initials on a colour derived from the name. No network required.
  */
 
-// Picked to stay readable against white text.
+// All dark enough to keep white initials readable (at least 4.5:1).
 const COLORS = [
-	"#0ea5e9", // sky
-	"#8b5cf6", // violet
-	"#ec4899", // pink
-	"#f97316", // orange
-	"#10b981", // emerald
-	"#eab308", // yellow
-	"#ef4444", // red
-	"#14b8a6", // teal
-	"#6366f1", // indigo
+	"#0369a1", // sky
+	"#7c3aed", // violet
+	"#be185d", // pink
+	"#c2410c", // orange
+	"#047857", // emerald
+	"#a16207", // yellow
+	"#b91c1c", // red
+	"#0f766e", // teal
+	"#4f46e5", // indigo
 ];
 
 // Same name always lands on the same colour.
@@ -38,30 +38,39 @@ const initialsFor = (name = "") => {
 	return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 };
 
-const Avatar = ({ src, name, className = "w-12" }) => {
+// Decorative: the person's name is always written next to it.
+const Avatar = ({ src, name, isOnline = false, className = "h-11 w-11 text-sm" }) => {
 	const [failed, setFailed] = useState(false);
-	const showFallback = !src || failed;
 
 	return (
-		<div className={`${className} rounded-full overflow-hidden`}>
-			{showFallback ? (
+		<div className={`${className} relative shrink-0`} aria-hidden='true'>
+			{!src || failed ? (
 				<div
-					className='w-full h-full flex items-center justify-center text-white font-semibold select-none'
-					style={{ backgroundColor: colorFor(name), fontSize: "0.9em" }}
-					aria-label={name}
+					className='flex h-full w-full select-none items-center justify-center rounded-full font-semibold text-white'
+					style={{ backgroundColor: colorFor(name) }}
 				>
 					{initialsFor(name)}
 				</div>
 			) : (
 				<img
 					src={src}
-					alt={name}
-					className='w-full h-full object-cover'
+					alt=''
+					className='h-full w-full rounded-full object-cover'
 					onError={() => setFailed(true)}
 				/>
 			)}
+			{isOnline && (
+				<span className='absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-base-100 bg-success' />
+			)}
 		</div>
 	);
+};
+
+Avatar.propTypes = {
+	src: PropTypes.string,
+	name: PropTypes.string,
+	isOnline: PropTypes.bool,
+	className: PropTypes.string,
 };
 
 export default Avatar;

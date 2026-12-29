@@ -1,32 +1,45 @@
-import { useState } from "react";
-import useConversation from "../zustand/useConversation";
-import toast from "react-hot-toast";
+import { useAuthContext } from "../context/AuthContext";
+import { useSocketContext } from "../context/SocketContext";
+import { api } from "../utils/api";
+import useChat from "../zustand/useChat";
 
+let lastLocalId = 0;
+
+/**
+ * Sending shows the message straight away and confirms it in the background.
+ * If that fails it stays in the chat, marked, so nothing typed is ever lost.
+ */
 const useSendMessage = () => {
-	const [loading, setLoading] = useState(false);
-	const { messages, setMessages, selectedConversation } = useConversation();
+	const { authUser } = useAuthContext();
+	const { socket } = useSocketContext();
 
-	const sendMessage = async (message) => {
-		setLoading(true);
+	const deliver = async (message) => {
+		const chat = useChat.getState();
+		chat.messageSending(message);
 		try {
-			const res = await fetch(`/api/messages/send/${selectedConversation._id}`, {
+			const saved = await api(`/messages/send/${message.receiverId}`, {
 				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ message }),
+				body: { message: message.message },
+				// So the server doesn't echo it back to this tab.
+				headers: socket?.id ? { "X-Socket-Id": socket.id } : {},
 			});
-			const data = await res.json();
-			if (data.error) throw new Error(data.error);
-
-			setMessages([...messages, data]);
+			chat.messageSent(message._id, saved, authUser._id);
 		} catch (error) {
-			toast.error(error.message);
-		} finally {
-			setLoading(false);
+			chat.messageFailed({ ...message, error: error.message });
 		}
 	};
 
-	return { sendMessage, loading };
+	const send = (receiverId, text) =>
+		deliver({
+			_id: `local-${++lastLocalId}`,
+			senderId: authUser._id,
+			receiverId,
+			message: text,
+			createdAt: new Date().toISOString(),
+			readAt: null,
+		});
+
+	return { send, retry: deliver };
 };
+
 export default useSendMessage;

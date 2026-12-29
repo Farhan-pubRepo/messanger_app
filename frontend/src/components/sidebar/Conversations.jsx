@@ -1,34 +1,41 @@
-import useGetConversations from "../../hooks/useGetConversations";
-import useConversation from "../../zustand/useConversation";
-import { getEmojiForSeed } from "../../utils/emojis";
+import { loadContacts } from "../../hooks/useChatSync";
+import { sortContacts } from "../../utils/chatState";
 import { matchesSearch } from "../../utils/searchConversations";
+import useChat from "../../zustand/useChat";
 import Conversation from "./Conversation";
 
 const Conversations = () => {
-	const { loading, conversations } = useGetConversations();
-	const { search } = useConversation();
+	const { contacts, contactsStatus, search } = useChat();
+	const visible = sortContacts(contacts).filter((c) => matchesSearch(c, search));
 
-	const visible = conversations.filter((c) => matchesSearch(c, search));
-
+	if (contactsStatus === "loading") {
+		return <span className='loading loading-spinner mx-auto mt-8' aria-label='Loading conversations' />;
+	}
+	if (contactsStatus === "error") {
+		return (
+			<div className='px-6 py-10 text-center text-base-content/70'>
+				<p>{"Couldn't load your conversations."}</p>
+				<button type='button' className='btn btn-sm mt-3' onClick={loadContacts}>
+					Try again
+				</button>
+			</div>
+		);
+	}
+	if (visible.length === 0) {
+		return (
+			<p className='px-6 py-10 text-center text-base-content/70'>
+				{search.trim() ? `No one matches “${search.trim()}”` : "No one else has joined yet."}
+			</p>
+		);
+	}
 	return (
-		<div className='py-2 flex flex-col overflow-auto'>
-			{visible.map((conversation, idx) => (
-				<Conversation
-					key={conversation._id}
-					conversation={conversation}
-					emoji={getEmojiForSeed(conversation._id)}
-					lastIdx={idx === visible.length - 1}
-				/>
+		<ul className='min-h-0 flex-1 overflow-y-auto px-2 pb-4'>
+			{visible.map((contact) => (
+				<li key={contact._id}>
+					<Conversation contact={contact} />
+				</li>
 			))}
-
-			{!loading && search.trim() && visible.length === 0 ? (
-				<p className='text-center text-sm text-gray-400 py-4'>
-					No one matches “{search.trim()}”
-				</p>
-			) : null}
-
-			{loading ? <span className='loading loading-spinner mx-auto'></span> : null}
-		</div>
+		</ul>
 	);
 };
 export default Conversations;

@@ -1,38 +1,33 @@
-import PropTypes from 'prop-types';
+import PropTypes from "prop-types";
 
-const GenderCheckbox = ({ onCheckboxChange, selectedGender }) => {
-	return (
-		<div className='flex'>
-			<div className='form-control'>
-				<label className={`label gap-2 cursor-pointer ${selectedGender === "male" ? "selected" : ""} `}>
-					<span className='label-text'>Male</span>
+const OPTIONS = [
+	["male", "Male"],
+	["female", "Female"],
+];
+
+const GenderCheckbox = ({ onCheckboxChange, selectedGender }) => (
+	<fieldset>
+		<legend className='mb-1.5 text-sm font-medium'>Gender</legend>
+		<div className='flex gap-6'>
+			{OPTIONS.map(([value, label]) => (
+				<label key={value} className='flex cursor-pointer items-center gap-2'>
 					<input
-						type='checkbox'
-						className='checkbox border-slate-900'
-						checked={selectedGender === "male"}
-						onChange={() => onCheckboxChange("male")}
+						type='radio'
+						name='gender'
+						className='radio radio-sm'
+						checked={selectedGender === value}
+						onChange={() => onCheckboxChange(value)}
 					/>
+					{label}
 				</label>
-			</div>
-			<div className='form-control'>
-				<label className={`label gap-2 cursor-pointer  ${selectedGender === "female" ? "selected" : ""}`}>
-					<span className='label-text'>Female</span>
-					<input
-						type='checkbox'
-						className='checkbox border-slate-900'
-						checked={selectedGender === "female"}
-						onChange={() => onCheckboxChange("female")}
-					/>
-				</label>
-			</div>
+			))}
 		</div>
-	);
-};
+	</fieldset>
+);
 
-// PropTypes validation
 GenderCheckbox.propTypes = {
-	onCheckboxChange: PropTypes.func.isRequired, // onCheckboxChange should be a function
-	selectedGender: PropTypes.string.isRequired, // selectedGender should be a string
+	onCheckboxChange: PropTypes.func.isRequired,
+	selectedGender: PropTypes.string.isRequired,
 };
 
 export default GenderCheckbox;

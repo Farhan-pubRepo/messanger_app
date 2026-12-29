@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useAuthContext } from "../context/AuthContext";
 import toast from "react-hot-toast";
+import { useAuthContext } from "../context/AuthContext";
+import { api } from "../utils/api";
 
 const useLogout = () => {
 	const [loading, setLoading] = useState(false);
@@ -9,20 +10,10 @@ const useLogout = () => {
 	const logout = async () => {
 		setLoading(true);
 		try {
-			const res = await fetch("/api/auth/logout", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-			});
-			const data = await res.json();
-			if (data.error) {
-				throw new Error(data.error);
-			}
-
-			localStorage.removeItem("chat-user");
+			await api("/auth/logout", { method: "POST" });
 			setAuthUser(null);
 		} catch (error) {
 			toast.error(error.message);
-		} finally {
 			setLoading(false);
 		}
 	};
