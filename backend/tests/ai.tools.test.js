@@ -31,7 +31,7 @@ const fakeReminderModel = () => {
 const setup = ({ rows = [] } = {}) => {
 	const Message = fakeMessageModel(rows);
 	const Reminder = fakeReminderModel();
-	const ctx = { conversation: { _id: "conv1", messages: ["m1", "m2"] }, aiUserId: AI_ID, humanId: HUMAN_ID };
+	const ctx = { conversationId: "conv1", aiUserId: AI_ID, humanId: HUMAN_ID };
 	const run = createToolExecutor(ctx, { Message, Reminder, now: () => NOW });
 	return { run, Message, Reminder };
 };
@@ -62,7 +62,7 @@ test("search_past_messages scopes to the conversation and escapes regex", async 
 	const { run, Message } = setup({ rows });
 	const out = await call(run, "search_past_messages", { query: "(friday)" });
 
-	assert.deepEqual(Message.calls[0]._id, { $in: ["m1", "m2"] });
+	assert.equal(Message.calls[0].conversationId, "conv1");
 	assert.equal(Message.calls[0].message.$regex, "\\(friday\\)");
 	assert.equal(Message.calls[0].message.$options, "i");
 	assert.equal(out.count, 2);
@@ -105,7 +105,7 @@ test("set_reminder refuses past, invalid, missing and too-far times", async () =
 });
 
 test("unknown tools and thrown errors come back as results, not exceptions", async () => {
-	const ctx = { conversation: { _id: "c", messages: [] }, aiUserId: AI_ID, humanId: HUMAN_ID };
+	const ctx = { conversationId: "c", aiUserId: AI_ID, humanId: HUMAN_ID };
 	const broken = {
 		find() {
 			throw new Error("db down");
