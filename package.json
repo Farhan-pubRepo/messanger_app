@@ -5,13 +5,14 @@
   "scripts": {
     "server": "nodemon backend/server.js",
     "start": "node backend/server.js",
-    "build": "npm install && npm install --prefix frontend && npm run build --prefix frontend"
+    "build": "npm install && npm install --prefix frontend && npm run build --prefix frontend",
+    "test": "node --test \"backend/tests/*.test.js\""
   },
   "type": "module",
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "Real-time MERN chat app with an AI chat partner that can search past messages and set reminders",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.116.0",
     "bcryptjs": "^2.4.3",
@@ -28,5 +29,8 @@
     "eslint-plugin-react": "^7.37.4",
     "eslint-plugin-react-refresh": "^0.4.18",
     "nodemon": "^3.1.9"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
