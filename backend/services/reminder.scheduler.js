@@ -1,9 +1,12 @@
 import ConversationModel from "../models/conversation.model.js";
 import ReminderModel from "../models/reminder.model.js";
-import { deliverAIMessage } from "./aiMessenger.js";
+import { postMessage } from "./chat.service.js";
 
 const TICK_MS = 30 * 1000;
 const MAX_PER_TICK = 50;
+
+const sendAsAria = ({ aiUserId, humanId, text }) =>
+	postMessage({ senderId: aiUserId, receiverId: humanId, text });
 
 /**
  * Send every reminder that is due. Reminders live in MongoDB, so they survive
@@ -16,7 +19,7 @@ const MAX_PER_TICK = 50;
 export const sendDueReminders = async ({
 	Reminder = ReminderModel,
 	Conversation = ConversationModel,
-	deliver = deliverAIMessage,
+	deliver = sendAsAria,
 	now = () => new Date(),
 } = {}) => {
 	let sent = 0;
@@ -26,7 +29,7 @@ export const sendDueReminders = async ({
 		const reminder = await Reminder.findOneAndUpdate(
 			{ sentAt: null, remindAt: { $lte: current } },
 			{ $set: { sentAt: current } },
-			{ sort: { remindAt: 1 }, new: true }
+			{ sort: { remindAt: 1 }, returnDocument: "after" }
 		);
 		if (!reminder) break;
 
@@ -37,7 +40,6 @@ export const sendDueReminders = async ({
 				continue;
 			}
 			await deliver({
-				conversation,
 				aiUserId: reminder.aiUserId,
 				humanId: reminder.userId,
 				text: `⏰ Reminder: ${reminder.text}`,

@@ -13,7 +13,7 @@ import ReminderModel from "../models/reminder.model.js";
  * went wrong and try again or explain it to the user.
  */
 
-export const APP_TIMEZONE = process.env.APP_TIMEZONE || "America/Los_Angeles";
+const appTimezone = () => process.env.APP_TIMEZONE || "America/Los_Angeles";
 
 const SEARCH_RESULT_LIMIT = 5;
 const MAX_REMINDER_DELAY_MS = 365 * 24 * 60 * 60 * 1000;
@@ -86,7 +86,7 @@ export const toOllamaTools = (defs = TOOL_DEFINITIONS) =>
 	}));
 
 /** "Monday, December 21, 2026 at 7:05 PM PST" in the app's time zone. */
-export const formatInTimezone = (date, timeZone = APP_TIMEZONE) =>
+export const formatInTimezone = (date, timeZone = appTimezone()) =>
 	date.toLocaleString("en-US", {
 		timeZone,
 		weekday: "long",
@@ -105,7 +105,7 @@ const result = (data) => JSON.stringify(data);
 /**
  * Build an executor bound to one conversation.
  *
- * ctx:  { conversation, aiUserId, humanId }
+ * ctx:  { conversationId, aiUserId, humanId }
  * deps: models and clock, injectable so the tools can be unit tested without
  *       a database.
  */
@@ -119,7 +119,7 @@ export const createToolExecutor = (
 			return result({
 				now: formatInTimezone(current),
 				iso_utc: current.toISOString(),
-				time_zone: APP_TIMEZONE,
+				time_zone: appTimezone(),
 			});
 		},
 
@@ -129,7 +129,7 @@ export const createToolExecutor = (
 			}
 
 			const matches = await Message.find({
-				_id: { $in: ctx.conversation.messages },
+				conversationId: ctx.conversationId,
 				message: { $regex: escapeRegex(query.trim()), $options: "i" },
 			})
 				.sort({ createdAt: -1 })
@@ -182,7 +182,7 @@ export const createToolExecutor = (
 			const reminder = await Reminder.create({
 				userId: ctx.humanId,
 				aiUserId: ctx.aiUserId,
-				conversationId: ctx.conversation._id,
+				conversationId: ctx.conversationId,
 				text: text.trim(),
 				remindAt: when,
 			});

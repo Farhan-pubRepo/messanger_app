@@ -1,102 +1,47 @@
-import Conversation from "../models/conversation.model.js";
-import Message from "../models/message.model.js";
+import { asyncHandler, HttpError } from "../middleware/errors.js";
 import User from "../models/user.model.js";
-import { getReceiverSocketId, io } from "../socket/socket.js";
-import {
-	generateAIReply,
-	isAIConfigured,
-	notConfiguredMessage,
-} from "../services/ai.service.js";
-import { deliverAIMessage } from "../services/aiMessenger.js";
+import { queueAIReply } from "../services/aiReplies.js";
+import { getHistory, markRead, postMessage } from "../services/chat.service.js";
+import { parseId, parseMessage } from "../utils/validate.js";
 
-export const sendMessage = async (req, res) => {
-	try {
-		const { message } = req.body;
-		const { id: receiverId } = req.params;
-		const senderId = req.user._id;
+export const sendMessage = asyncHandler(async (req, res) => {
+	const receiverId = parseId(req.params.id);
+	const text = parseMessage(req.body);
+	if (receiverId === String(req.user._id)) throw new HttpError(400, "You can't message yourself");
 
-		let conversation = await Conversation.findOne({
-			participants: { $all: [senderId, receiverId] },
+	const receiver = await User.findById(receiverId).select("isAI").lean();
+	if (!receiver) throw new HttpError(404, "User not found");
+
+	const message = await postMessage({
+		senderId: req.user._id,
+		receiverId,
+		text,
+		exceptSocketId: req.get("x-socket-id"),
+	});
+
+	// Respond first so the sender isn't blocked on the model call. The reply is
+	// written in the background and arrives over the socket.
+	res.status(201).json(message);
+
+	if (receiver.isAI) {
+		queueAIReply({
+			conversationId: message.conversationId,
+			aiUserId: receiverId,
+			humanId: String(req.user._id),
 		});
-
-		if (!conversation) {
-			conversation = await Conversation.create({
-				participants: [senderId, receiverId],
-			});
-		}
-
-		const newMessage = new Message({
-			senderId,
-			receiverId,
-			message,
-		});
-
-		conversation.messages.push(newMessage._id);
-		await Promise.all([conversation.save(), newMessage.save()]);
-
-		// Push the message to the receiver live if they are connected.
-		const receiverSocketId = getReceiverSocketId(receiverId);
-		if (receiverSocketId) {
-			io.to(receiverSocketId).emit("newMessage", newMessage);
-		}
-
-		// Respond to the sender first so the UI isn't blocked on the model call,
-		// then generate the AI reply in the background if this is the AI friend.
-		res.status(201).json(newMessage);
-
-		const receiver = await User.findById(receiverId).select("isAI").lean();
-		if (receiver?.isAI) {
-			replyAsAI({ conversation, aiUserId: receiverId, humanId: senderId });
-		}
-	} catch (error) {
-		console.log("Error in sendMessage controller: ", error.message);
-		res.status(500).json({ error: "Internal server error" });
 	}
-};
+});
 
-/**
- * Generate and deliver the AI friend's reply. Runs after the HTTP response has
- * been sent, so it must never throw into the request cycle — any failure is
- * delivered to the user as a chat message instead.
- */
-const replyAsAI = async ({ conversation, aiUserId, humanId }) => {
-	const deliver = (text) =>
-		deliverAIMessage({ conversation, aiUserId, humanId, text });
+export const getMessages = asyncHandler(async (req, res) => {
+	const page = await getHistory({
+		userId: req.user._id,
+		otherId: parseId(req.params.id),
+		before: req.query.before === undefined ? undefined : parseId(req.query.before),
+	});
+	res.status(200).json(page);
+});
 
-	try {
-		if (!(await isAIConfigured())) {
-			await deliver(notConfiguredMessage());
-			return;
-		}
-
-		const reply = await generateAIReply(conversation, aiUserId, humanId);
-		await deliver(reply);
-	} catch (error) {
-		console.log("Error generating AI reply: ", error.message);
-		try {
-			await deliver("Something went wrong on my end — try me again in a sec.");
-		} catch (deliverError) {
-			console.log("Error delivering AI fallback: ", deliverError.message);
-		}
-	}
-};
-
-export const getMessages = async (req, res) => {
-	try {
-		const { id: userToChatId } = req.params;
-		const senderId = req.user._id;
-
-		const conversation = await Conversation.findOne({
-			participants: { $all: [senderId, userToChatId] },
-		}).populate("messages");
-
-		if (!conversation) return res.status(200).json([]);
-
-		const messages = conversation.messages;
-
-		res.status(200).json(messages);
-	} catch (error) {
-		console.log("Error in getMessages controller: ", error.message);
-		res.status(500).json({ error: "Internal server error" });
-	}
-};
+export const markMessagesRead = asyncHandler(async (req, res) => {
+	const updated = await markRead({ readerId: req.user._id, senderId: parseId(req.params.id) });
+	res.status(200).json({ updated });
+});

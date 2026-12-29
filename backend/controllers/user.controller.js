@@ -1,14 +1,19 @@
+import { asyncHandler } from "../middleware/errors.js";
 import User from "../models/user.model.js";
+import { getConversationSummaries } from "../services/chat.service.js";
 
-export const getUsersForSidebar = async (req, res) => {
-	try {
-		const loggedInUserId = req.user._id;
+export const getUsersForSidebar = asyncHandler(async (req, res) => {
+	const [users, summaries] = await Promise.all([
+		User.find({ _id: { $ne: req.user._id } })
+			.select("fullName username profilePic isAI")
+			.lean(),
+		getConversationSummaries(req.user._id),
+	]);
 
-		const filteredUsers = await User.find({ _id: { $ne: loggedInUserId } }).select("-password");
-
-		res.status(200).json(filteredUsers);
-	} catch (error) {
-		console.error("Error in getUsersForSidebar: ", error.message);
-		res.status(500).json({ error: "Internal server error" });
-	}
-};
+	res.status(200).json(
+		users.map((user) => ({
+			...user,
+			...(summaries.get(String(user._id)) ?? { lastMessage: null, unreadCount: 0 }),
+		}))
+	);
+});

@@ -1,114 +1,125 @@
 /**
  * Sets up the demo account used by the public deployment, so a visitor can look
- * around without signing up first. Creates the account and gives it a little
+ * around without signing up first. Creates the account, a few contacts and some
  * conversation history, otherwise every thread opens empty and the demo shows
  * nothing.
  *
  *   node backend/seeds/createDemoUser.js
  *
- * Safe to re-run — it upserts the account and rebuilds the seeded threads.
+ * Safe to re-run — it upserts the accounts and rebuilds the seeded threads.
  */
-import mongoose from "mongoose";
+import "dotenv/config";
 import bcrypt from "bcryptjs";
-import dotenv from "dotenv";
-import User from "../models/user.model.js";
+import crypto from "crypto";
+import Conversation, { conversationKey } from "../models/conversation.model.js";
 import Message from "../models/message.model.js";
-import Conversation from "../models/conversation.model.js";
-
-dotenv.config();
+import Reminder from "../models/reminder.model.js";
+import User from "../models/user.model.js";
+import { runAsScript } from "./runAsScript.js";
 
 const USERNAME = "demo";
 const PASSWORD = "demo1234";
+const MINUTE = 60 * 1000;
 
-// [who said it, what they said]. "them" is the contact, "demo" is the visitor.
-const THREADS = {
-	"John Doe": [
-		["them", "hey, you around this weekend?"],
-		["demo", "should be, what's up?"],
-		["them", "few of us are heading to the coast saturday"],
-		["demo", "i'm in. what time are you leaving?"],
-		["them", "9ish, i'll swing by and grab you"],
-		["demo", "perfect, see you then 🤙"],
-	],
-	"Jane Doe": [
-		["them", "did the deploy go through?"],
-		["demo", "yep, went out about an hour ago"],
-		["them", "nice. any issues with the socket connection in prod?"],
-		["demo", "none so far, it's picking up the origin correctly now"],
-		["them", "good, that one was annoying"],
-	],
+// minutesAgo is when the thread's last message was sent. In the lines, "them"
+// is the contact and "demo" is the visitor. unread is how many of the contact's
+// last messages the visitor hasn't opened yet.
+const THREADS = [
+	{
+		contact: { fullName: "Maya Torres", username: "maya", gender: "female" },
+		minutesAgo: 6,
+		unread: 2,
+		lines: [
+			["them", "did the deploy go through?"],
+			["demo", "yep, went out about an hour ago"],
+			["them", "nice. any issues with the socket connection in prod?"],
+			["demo", "none so far, it's picking up the origin correctly now"],
+			["them", "good, that one was annoying"],
+			["them", "want to grab lunch and go over the next one?"],
+		],
+	},
+	{
+		contact: { fullName: "Devin Park", username: "devin", gender: "male" },
+		minutesAgo: 60 * 26,
+		unread: 0,
+		lines: [
+			["them", "hey, you around this weekend?"],
+			["demo", "should be, what's up?"],
+			["them", "few of us are heading to the coast saturday"],
+			["demo", "i'm in. what time are you leaving?"],
+			["them", "9ish, i'll swing by and grab you"],
+			["demo", "perfect, see you then 🤙"],
+		],
+	},
+	{
+		contact: { fullName: "Priya Nair", username: "priya", gender: "female" },
+		minutesAgo: 60 * 24 * 4,
+		unread: 0,
+		lines: [
+			["demo", "thanks for the book rec, finished it last night"],
+			["them", "already?? ok what did you think of the ending"],
+			["demo", "did not see it coming at all"],
+			["them", "right?! i have two more in the same vein if you want them"],
+		],
+	},
+];
+
+const upsertUser = async ({ password, ...fields }) => {
+	const existing = await User.findOne({ username: fields.username });
+	if (existing && !password) return existing;
+
+	// Contacts are never logged into, so they get an unguessable password.
+	const secret = password ?? crypto.randomBytes(32).toString("hex");
+	const user = existing ?? new User({ ...fields, profilePic: "" });
+	user.password = await bcrypt.hash(secret, 10);
+	return user.save();
 };
 
-const run = async () => {
-	if (!process.env.MONGO_DB_URI) {
-		console.error("MONGO_DB_URI is not set — check .env");
-		process.exit(1);
-	}
+export const createDemoUser = async () => {
+	const demo = await upsertUser({
+		fullName: "Demo User",
+		username: USERNAME,
+		gender: "male",
+		password: PASSWORD,
+	});
+	console.log(`Demo account ready: @${USERNAME} / ${PASSWORD}`);
 
-	await mongoose.connect(process.env.MONGO_DB_URI);
+	// Clear anything a previous run (or a visitor) left behind.
+	await Promise.all([
+		Message.deleteMany({ $or: [{ senderId: demo._id }, { receiverId: demo._id }] }),
+		Conversation.deleteMany({ participants: demo._id }),
+		Reminder.deleteMany({ userId: demo._id }),
+	]);
 
-	// 1. The account itself.
-	const hashedPassword = await bcrypt.hash(PASSWORD, await bcrypt.genSalt(10));
-	let demo = await User.findOne({ username: USERNAME });
-	if (demo) {
-		demo.password = hashedPassword;
-		await demo.save();
-		console.log(`Reset demo account: @${USERNAME} / ${PASSWORD}`);
-	} else {
-		demo = await User.create({
-			fullName: "Demo User",
-			username: USERNAME,
-			password: hashedPassword,
-			gender: "male",
-			// Empty: the client draws initials locally, no external avatar host.
-			profilePic: "",
+	// Oldest thread first: history is ordered by id, and ids follow insertion.
+	for (const { contact, minutesAgo, unread, lines } of [...THREADS].reverse()) {
+		const them = await upsertUser(contact);
+		const conversation = await Conversation.create({
+			key: conversationKey(demo._id, them._id),
+			participants: [demo._id, them._id],
 		});
-		console.log(`Created demo account: @${USERNAME} / ${PASSWORD}`);
-	}
 
-	// 2. Clear anything a previous run (or a visitor) left behind.
-	const stale = await Conversation.find({ participants: demo._id });
-	await Message.deleteMany({ _id: { $in: stale.flatMap((c) => c.messages) } });
-	await Conversation.deleteMany({ _id: { $in: stale.map((c) => c._id) } });
-
-	// 3. Rebuild the seeded threads, walking backwards from now so the
-	//    timestamps read like a real conversation rather than a bulk insert.
-	let seeded = 0;
-	for (const [fullName, lines] of Object.entries(THREADS)) {
-		const contact = await User.findOne({ fullName, isAI: { $ne: true } });
-		if (!contact) {
-			console.log(`  skipped "${fullName}" — no such contact`);
-			continue;
-		}
-
-		let when = Date.now() - lines.length * 4 * 60 * 1000;
-		const docs = lines.map(([who, message]) => {
-			when += 4 * 60 * 1000;
+		// Spaced four minutes apart so it reads like a real conversation rather
+		// than a bulk insert.
+		const lastAt = Date.now() - minutesAgo * MINUTE;
+		const docs = lines.map(([who, message], i) => {
+			const sentAt = new Date(lastAt - (lines.length - 1 - i) * 4 * MINUTE);
+			const isUnread = who === "them" && i >= lines.length - unread;
 			return {
-				senderId: who === "demo" ? demo._id : contact._id,
-				receiverId: who === "demo" ? contact._id : demo._id,
+				conversationId: conversation._id,
+				senderId: who === "demo" ? demo._id : them._id,
+				receiverId: who === "demo" ? them._id : demo._id,
 				message,
-				createdAt: new Date(when),
-				updatedAt: new Date(when),
+				readAt: isUnread ? null : sentAt,
+				createdAt: sentAt,
+				updatedAt: sentAt,
 			};
 		});
-
 		// timestamps:false so our explicit createdAt survives the insert.
-		const saved = await Message.insertMany(docs, { timestamps: false });
-		await Conversation.create({
-			participants: [demo._id, contact._id],
-			messages: saved.map((m) => m._id),
-		});
-		seeded += saved.length;
-		console.log(`  seeded ${saved.length} messages with ${fullName}`);
+		await Message.insertMany(docs, { timestamps: false });
+		console.log(`  seeded ${docs.length} messages with ${them.fullName}`);
 	}
-	console.log(`Done — ${seeded} messages across ${Object.keys(THREADS).length} threads.`);
-
-	await mongoose.disconnect();
+	return demo;
 };
 
-run().catch(async (err) => {
-	console.error("Failed to seed demo user:", err.message);
-	await mongoose.disconnect();
-	process.exit(1);
-});
+runAsScript(import.meta.url, createDemoUser);

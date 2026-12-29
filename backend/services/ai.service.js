@@ -13,12 +13,20 @@ import {
  *   anthropic           - the Claude API. Needs ANTHROPIC_API_KEY and credits.
  *
  * Switching is a one-line change in .env; nothing else in the app cares.
+ *
+ * Read on use rather than at import, so the values from .env are always the
+ * ones that count, whatever order the modules load in.
  */
-const PROVIDER = (process.env.AI_PROVIDER || "ollama").toLowerCase();
+const settings = () => ({
+	provider: (process.env.AI_PROVIDER || "ollama").toLowerCase(),
+	ollamaHost: process.env.OLLAMA_HOST || "http://localhost:11434",
+	ollamaModel: process.env.OLLAMA_MODEL || "llama3.1:8b",
+	anthropicModel: process.env.ANTHROPIC_MODEL || "claude-opus-5-5",
+});
 
-const OLLAMA_HOST = process.env.OLLAMA_HOST || "http://localhost:11434";
-const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3.1:8b";
-const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || "claude-opus-5-5";
+// Give up on the local model after this long with no output at all. Measured
+// between chunks, so a long reply that is still arriving is never cut off.
+const OLLAMA_IDLE_MS = 120 * 1000;
 
 // Upper bound on model calls per reply. Each round can run tools; the last
 // round is sent without tools so the model has to answer in text.
@@ -54,48 +62,58 @@ const EMPTY_REPLY = "Sorry, I blanked on that one. Say it again?";
 // How many past turns of this conversation to send as context.
 const HISTORY_LIMIT = 20;
 
-/** True when the selected provider is actually usable right now. */
-export const isAIConfigured = async () => {
-	if (PROVIDER === "anthropic") return Boolean(process.env.ANTHROPIC_API_KEY);
+/**
+ * Why Aria can't answer right now, as a message to show in the chat, or null
+ * when she can. Setup steps only appear in development: a visitor to the
+ * deployed app can't act on them.
+ */
+export const unavailableReason = async ({ fetchImpl = fetch } = {}) => {
+	const { provider, ollamaHost, ollamaModel } = settings();
+	const explain = (fix) =>
+		process.env.NODE_ENV === "production"
+			? "I'm not switched on in this deployment, so I can't chat right now. Everyone else here still works!"
+			: `I'm not connected yet — ${fix}`;
 
-	// Ollama: the server has to be running locally.
+	if (provider === "anthropic") {
+		return process.env.ANTHROPIC_API_KEY
+			? null
+			: explain("add ANTHROPIC_API_KEY to the backend .env and restart the server.");
+	}
+
 	try {
-		const res = await fetch(`${OLLAMA_HOST}/api/tags`, {
-			signal: AbortSignal.timeout(2000),
-		});
-		return res.ok;
+		const res = await fetchImpl(`${ollamaHost}/api/tags`, { signal: AbortSignal.timeout(2000) });
+		if (!res.ok) throw new Error(`Ollama returned ${res.status}`);
+		const { models = [] } = await res.json();
+		// "llama3.1" and "llama3.1:latest" are the same model to Ollama.
+		const wanted = ollamaModel.includes(":") ? ollamaModel : `${ollamaModel}:latest`;
+		return models.some((m) => m.name === wanted)
+			? null
+			: explain(`run \`ollama pull ${ollamaModel}\`, or set OLLAMA_MODEL to a model you have.`);
 	} catch {
-		return false;
+		return explain("start my local model with `ollama serve` in a terminal, then message me again.");
 	}
 };
 
-/** Human-readable reason the provider isn't available, shown in the chat. */
-export const notConfiguredMessage = () =>
-	PROVIDER === "anthropic"
-		? "I'm not connected yet — add ANTHROPIC_API_KEY to the backend .env and restart the server."
-		: "I'm not connected yet — start my local model with `ollama serve` in a terminal, then message me again.";
-
 /**
- * Build the provider-neutral message list from the stored conversation, oldest
- * first. Both providers accept this same {role, content} shape.
+ * The provider-neutral message list, oldest first. Both providers accept this
+ * same {role, content} shape.
+ *
+ * `unanswered` holds the ids this reply has to answer. They go last, because
+ * Aria's previous reply can be newer than a message sent while she was writing
+ * it, and a model has to be handed a list that ends with the user's turn.
  */
-const buildHistory = async (conversation, aiUserId) => {
-	const messages = await Message.find({ _id: { $in: conversation.messages } })
-		.sort({ createdAt: -1 })
-		.limit(HISTORY_LIMIT)
-		.lean();
+export const toHistory = (messages, { aiUserId, unanswered = [] }) => {
+	const open = new Set(unanswered);
+	const isOpen = (m) => open.has(String(m._id));
+	const ordered = [...messages.filter((m) => !isOpen(m)), ...messages.filter(isOpen)];
 
-	return messages
-		.reverse()
-		.map((m) => ({
-			role: String(m.senderId) === String(aiUserId) ? "assistant" : "user",
-			content: m.message,
-		}))
-		// Both APIs require the first turn to come from the user.
-		.reduce((acc, turn) => {
-			if (acc.length === 0 && turn.role !== "user") return acc;
-			return [...acc, turn];
-		}, []);
+	const turns = ordered.map((m) => ({
+		role: String(m.senderId) === String(aiUserId) ? "assistant" : "user",
+		content: m.message,
+	}));
+	// Both APIs require the first turn to come from the user.
+	const firstUserTurn = turns.findIndex((turn) => turn.role === "user");
+	return firstUserTurn === -1 ? [] : turns.slice(firstUserTurn);
 };
 
 const textOf = (content) =>
@@ -106,51 +124,102 @@ const textOf = (content) =>
 		.trim();
 
 /**
+ * Read one streamed Ollama reply: one JSON object per line, each with the next
+ * piece of text. Returns the assembled message and reports the text as it grows.
+ */
+const readOllamaStream = async (body, { onText, onChunk }) => {
+	const decoder = new TextDecoder();
+	const message = { role: "assistant", content: "", tool_calls: [] };
+	let buffered = "";
+	let finished = false;
+
+	const readLine = (line) => {
+		if (!line.trim()) return;
+		const data = JSON.parse(line);
+		// A failure after the 200 went out arrives as a line of its own.
+		if (data.error) throw new Error(`Ollama: ${data.error}`);
+		if (data.message?.tool_calls) message.tool_calls.push(...data.message.tool_calls);
+		if (data.message?.content) {
+			message.content += data.message.content;
+			onText(message.content.trimStart());
+		}
+		if (data.done) finished = true;
+	};
+
+	for await (const chunk of body) {
+		onChunk();
+		buffered += decoder.decode(chunk, { stream: true });
+		// A chunk can end mid-line; keep the unfinished tail for the next one.
+		const lines = buffered.split("\n");
+		buffered = lines.pop();
+		lines.forEach(readLine);
+	}
+	readLine(buffered);
+
+	if (!finished) throw new Error("Ollama's reply was cut off");
+	return message;
+};
+
+/**
  * Ollama tool loop. The model answers with message.tool_calls when it wants a
  * tool; each result goes back as a {role: "tool"} message and the model is
  * called again, until it answers in plain text.
+ *
+ * onText gets the visible reply so far, and "" when text written before a tool
+ * call is dropped.
  */
 export const runOllamaLoop = async ({
 	history,
 	executeTool,
+	onText = () => {},
 	fetchImpl = fetch,
-	model = OLLAMA_MODEL,
-	host = OLLAMA_HOST,
+	model = settings().ollamaModel,
+	host = settings().ollamaHost,
 	maxRounds = MAX_TOOL_ROUNDS,
+	idleMs = OLLAMA_IDLE_MS,
 }) => {
 	const messages = [{ role: "system", content: SYSTEM_PROMPT }, ...history];
 	const tools = toOllamaTools();
 
 	for (let round = 1; round <= maxRounds; round++) {
 		const lastRound = round === maxRounds;
-		const res = await fetchImpl(`${host}/api/chat`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				model,
-				stream: false,
-				messages,
-				...(lastRound ? {} : { tools }),
-				options: { temperature: 0.8 },
-			}),
-			// Local generation is fast, but a cold model load can take a while.
-			signal: AbortSignal.timeout(120000),
-		});
 
-		if (!res.ok) {
-			throw new Error(`Ollama returned ${res.status}`);
+		const idle = new AbortController();
+		let timer;
+		const resetTimer = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => idle.abort(new Error("Ollama stopped responding")), idleMs);
+		};
+		resetTimer();
+
+		let message;
+		try {
+			const res = await fetchImpl(`${host}/api/chat`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					model,
+					stream: true,
+					// Reasoning models otherwise think silently first, which roughly
+					// tripled the wait for the first word in a casual chat.
+					think: false,
+					messages,
+					...(lastRound ? {} : { tools }),
+					options: { temperature: 0.8 },
+				}),
+				signal: idle.signal,
+			});
+			if (!res.ok) throw new Error(`Ollama returned ${res.status}`);
+			message = await readOllamaStream(res.body, { onText, onChunk: resetTimer });
+		} finally {
+			clearTimeout(timer);
 		}
 
-		const data = await res.json();
-		const message = data?.message ?? {};
-		const toolCalls = message.tool_calls ?? [];
+		if (message.tool_calls.length === 0 || lastRound) return message.content.trim();
 
-		if (toolCalls.length === 0 || lastRound) {
-			return (message.content || "").trim();
-		}
-
+		if (message.content) onText("");
 		messages.push(message);
-		for (const call of toolCalls) {
+		for (const call of message.tool_calls) {
 			const name = call?.function?.name;
 			let args = call?.function?.arguments ?? {};
 			// Most models send an object; a few send a JSON string.
@@ -161,7 +230,7 @@ export const runOllamaLoop = async ({
 					args = {};
 				}
 			}
-			console.log(`Aria tool call (ollama): ${name}`, args);
+			console.log(`Aria tool call (ollama): ${name}`);
 			messages.push({
 				role: "tool",
 				tool_name: name,
@@ -181,8 +250,9 @@ export const runOllamaLoop = async ({
 export const runAnthropicLoop = async ({
 	history,
 	executeTool,
+	onText = () => {},
 	client = getAnthropic(),
-	model = ANTHROPIC_MODEL,
+	model = settings().anthropicModel,
 	maxRounds = MAX_TOOL_ROUNDS,
 }) => {
 	if (!client) throw new Error("ANTHROPIC_API_KEY is not set");
@@ -192,7 +262,7 @@ export const runAnthropicLoop = async ({
 
 	for (let round = 1; round <= maxRounds; round++) {
 		const lastRound = round === maxRounds;
-		const response = await client.beta.messages.create({
+		const stream = client.beta.messages.stream({
 			model,
 			max_tokens: 16000,
 			system: SYSTEM_PROMPT,
@@ -208,18 +278,27 @@ export const runAnthropicLoop = async ({
 			messages,
 		});
 
+		// A reply can span several text blocks, so add the pieces up here.
+		let visible = "";
+		stream.on("text", (delta) => {
+			visible += delta;
+			onText(visible.trimStart());
+		});
+		const response = await stream.finalMessage();
+
 		// A refused request still returns HTTP 200 with empty/partial content, so
 		// check stop_reason before reading content.
 		if (response.stop_reason === "refusal") return REFUSAL_REPLY;
 		if (response.stop_reason !== "tool_use") return textOf(response.content);
 
+		if (visible) onText("");
 		// Send the full content back (thinking and tool_use blocks included).
 		messages.push({ role: "assistant", content: response.content });
 
 		const toolUses = response.content.filter((block) => block.type === "tool_use");
 		const results = await Promise.all(
 			toolUses.map(async (block) => {
-				console.log(`Aria tool call (anthropic): ${block.name}`, block.input);
+				console.log(`Aria tool call (anthropic): ${block.name}`);
 				return {
 					type: "tool_result",
 					tool_use_id: block.id,
@@ -236,19 +315,21 @@ export const runAnthropicLoop = async ({
 
 /**
  * Generate the AI friend's reply. Returns a string, or throws so the caller
- * can decide what the user sees.
+ * can decide what the user sees. onText is called with the reply so far.
  */
-export const generateAIReply = async (conversation, aiUserId, humanId) => {
-	const history = await buildHistory(conversation, aiUserId);
+export const generateAIReply = async ({ conversationId, aiUserId, humanId, unanswered, onText }) => {
+	const newestFirst = await Message.find({ conversationId })
+		.sort({ _id: -1 })
+		.limit(HISTORY_LIMIT)
+		.lean();
+	const history = toHistory(newestFirst.reverse(), { aiUserId, unanswered });
 	if (history.length === 0) {
 		throw new Error("No user message to respond to");
 	}
 
-	const executeTool = createToolExecutor({ conversation, aiUserId, humanId });
-	const text =
-		PROVIDER === "anthropic"
-			? await runAnthropicLoop({ history, executeTool })
-			: await runOllamaLoop({ history, executeTool });
+	const executeTool = createToolExecutor({ conversationId, aiUserId, humanId });
+	const runLoop = settings().provider === "anthropic" ? runAnthropicLoop : runOllamaLoop;
+	const text = await runLoop({ history, executeTool, onText });
 
 	return text || EMPTY_REPLY;
 };

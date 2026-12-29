@@ -1,86 +1,59 @@
 import bcrypt from "bcryptjs";
+import { asyncHandler, HttpError } from "../middleware/errors.js";
 import User from "../models/user.model.js";
 import generateTokenAndSetCookie from "../utils/generateToken.js";
+import { parseLogin, parseSignup } from "../utils/validate.js";
 
-export const signup = async (req, res) => {
+const DUPLICATE_KEY = 11000;
+
+// Compared against when the username doesn't exist, so a wrong username takes
+// as long as a wrong password and the timing doesn't reveal which one it was.
+const UNKNOWN_USER_HASH = bcrypt.hashSync("no such user", 10);
+
+const publicProfile = (user) => ({
+	_id: user._id,
+	fullName: user.fullName,
+	username: user.username,
+	profilePic: user.profilePic,
+});
+
+export const signup = asyncHandler(async (req, res) => {
+	const { fullName, username, password, gender } = parseSignup(req.body);
+
+	let user;
 	try {
-		const { fullName, username, password, confirmPassword, gender } = req.body;
-
-		if (password !== confirmPassword) {
-			return res.status(400).json({ error: "Passwords don't match" });
-		}
-
-		const user = await User.findOne({ username });
-
-		if (user) {
-			return res.status(400).json({ error: "Username already exists" });
-		}
-
-		// HASH PASSWORD HERE
-		const salt = await bcrypt.genSalt(10);
-		const hashedPassword = await bcrypt.hash(password, salt);
-
-		// Left empty on purpose: the client draws initials on a colour derived
-		// from the name. Avoids depending on an external avatar host, which is
-		// exactly what broke here — avatar.iran.liara.run started returning 502.
-		const newUser = new User({
+		user = await User.create({
 			fullName,
 			username,
-			password: hashedPassword,
+			password: await bcrypt.hash(password, 10),
 			gender,
+			// Left empty on purpose: the client draws initials on a colour derived
+			// from the name. Avoids depending on an external avatar host, which is
+			// exactly what broke here — avatar.iran.liara.run started returning 502.
 			profilePic: "",
 		});
-
-		if (newUser) {
-			// Generate JWT token here
-			generateTokenAndSetCookie(newUser._id, res);
-			await newUser.save();
-
-			res.status(201).json({
-				_id: newUser._id,
-				fullName: newUser.fullName,
-				username: newUser.username,
-				profilePic: newUser.profilePic,
-			});
-		} else {
-			res.status(400).json({ error: "Invalid user data" });
-		}
 	} catch (error) {
-		console.log("Error in signup controller", error.message);
-		res.status(500).json({ error: "Internal Server Error" });
+		// The unique index decides, so two signups at once can't both win.
+		if (error.code === DUPLICATE_KEY) throw new HttpError(400, "Username already exists");
+		throw error;
 	}
-};
 
-export const login = async (req, res) => {
-	try {
-		const { username, password } = req.body;
-		const user = await User.findOne({ username });
-		const isPasswordCorrect = await bcrypt.compare(password, user?.password || "");
+	generateTokenAndSetCookie(user._id, res);
+	res.status(201).json(publicProfile(user));
+});
 
-		if (!user || !isPasswordCorrect) {
-			return res.status(400).json({ error: "Invalid username or password" });
-		}
+export const login = asyncHandler(async (req, res) => {
+	const { username, password } = parseLogin(req.body);
+	const user = await User.findOne({ username });
+	const isPasswordCorrect = await bcrypt.compare(password, user?.password ?? UNKNOWN_USER_HASH);
 
-		generateTokenAndSetCookie(user._id, res);
+	if (!user || !isPasswordCorrect) throw new HttpError(400, "Invalid username or password");
 
-		res.status(200).json({
-			_id: user._id,
-			fullName: user.fullName,
-			username: user.username,
-			profilePic: user.profilePic,
-		});
-	} catch (error) {
-		console.log("Error in login controller", error.message);
-		res.status(500).json({ error: "Internal Server Error" });
-	}
-};
+	generateTokenAndSetCookie(user._id, res);
+	res.status(200).json(publicProfile(user));
+});
 
 export const logout = (req, res) => {
-	try {
-		res.cookie("jwt", "", { maxAge: 0 });
-		res.status(200).json({ message: "Logged out successfully" });
-	} catch (error) {
-		console.log("Error in logout controller", error.message);
-		res.status(500).json({ error: "Internal Server Error" });
-	}
+	res.cookie("jwt", "", { maxAge: 0 });
+	res.status(200).json({ message: "Logged out successfully" });
 };

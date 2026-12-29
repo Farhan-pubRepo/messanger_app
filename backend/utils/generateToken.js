@@ -13,4 +13,14 @@ const generateTokenAndSetCookie = (userId, res) => {
 	});
 };
 
+/** The user id inside a session token, or null if the token is no good. */
+export const verifyToken = (token) => {
+	if (!token) return null;
+	try {
+		return String(jwt.verify(token, process.env.JWT_SECRET).userId);
+	} catch {
+		return null;
+	}
+};
+
 export default generateTokenAndSetCookie;
