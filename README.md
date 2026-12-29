@@ -4,6 +4,12 @@ A real-time chat app built on the MERN stack, with an AI friend who streams her 
 searches your conversation and sets reminders. She runs on a local model, so no API key or
 cloud account is needed.
 
+**Live demo: https://messanger-app-o7lv.onrender.com**
+
+Click **Try the demo, no signup** on the login screen. It sleeps when idle, so the first load
+can take about a minute, and it starts with fresh sample chats each time it wakes. The AI
+friend needs a model, so she is switched off there; run the app locally to talk to her.
+
 Try it locally with no database to set up. From a clone of this repo:
 
 ```bash
