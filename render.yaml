@@ -1,5 +1,5 @@
 # Render blueprint. In the Render dashboard: New > Blueprint, point it at this
-# repo, then fill in the values marked sync:false.
+# repo. Nothing has to be filled in; ANTHROPIC_API_KEY is optional.
 services:
   - type: web
     name: messanger-app
@@ -9,17 +9,14 @@ services:
     # the server, whose dev packages are only for tests, but the client build
     # needs vite and tailwind, so --include=dev brings those back.
     buildCommand: npm install && npm install --include=dev --prefix frontend && npm run build --prefix frontend
-    startCommand: npm start
+    # The public demo carries its own in-memory MongoDB, so there is no database
+    # to keep alive and it starts clean every time it wakes. To run it on a real
+    # one, use "npm start" and add MONGO_DB_URI and JWT_SECRET in the dashboard.
+    startCommand: npm run start:demo
     healthCheckPath: /
     envVars:
       - key: NODE_ENV
         value: production
-      # Paste your MongoDB Atlas connection string in the dashboard.
-      - key: MONGO_DB_URI
-        sync: false
-      # Render generates a strong secret; no need to supply one.
-      - key: JWT_SECRET
-        generateValue: true
       # Aria has no local Ollama in production. Leave as-is and she replies with
       # a "not configured" notice, or set this to "anthropic" and add the key
       # below to make her live (this bills against your Anthropic account).

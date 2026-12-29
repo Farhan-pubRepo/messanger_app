@@ -5,6 +5,7 @@
   "scripts": {
     "server": "nodemon backend/server.js",
     "start": "node backend/server.js",
+    "start:demo": "node backend/demo.js",
     "demo": "npm run build --prefix frontend && node backend/demo.js",
     "build": "npm install && npm install --prefix frontend && npm run build --prefix frontend",
     "test": "node --test --test-timeout=60000 \"backend/tests/*.test.js\""
@@ -21,6 +22,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
+    "mongodb-memory-server": "^12.1.0",
     "mongoose": "^9.13.7",
     "socket.io": "^4.8.1"
   },
@@ -28,7 +30,6 @@
     "eslint": "^9.18.0",
     "eslint-plugin-react": "^7.37.4",
     "eslint-plugin-react-refresh": "^0.4.18",
-    "mongodb-memory-server": "^12.1.0",
     "nodemon": "^3.1.9",
     "socket.io-client": "^4.8.4"
   },

@@ -200,12 +200,14 @@ The backend serves the built frontend, so the app ships as a single service.
 `npm start` runs the server, which serves that folder and falls through to
 `index.html` for client-side routes.
 
-`render.yaml` is a Render blueprint for this setup. Point Render at the repo via
-**New > Blueprint** and fill in the values marked `sync: false` (`MONGO_DB_URI`, and
-`ANTHROPIC_API_KEY` if you want Aria live; Ollama can't run on Render). Required
-environment variables are listed in `.env.example`.
+`render.yaml` is a Render blueprint for the public demo. It starts `npm run start:demo`, which
+brings its own in-memory MongoDB, so there is no database to keep alive and every restart is
+a clean slate. The server and the database together use about 215 MB, inside the free tier's
+512 MB. Ollama can't run there, so Aria says she is switched off unless `AI_PROVIDER` is
+`anthropic` and `ANTHROPIC_API_KEY` is set.
 
-After the first deploy, seed the demo account against the production database:
+To run it on a real database, start it with `npm start`, set the variables listed in
+`.env.example`, and seed the demo account once:
 
 ```bash
 node backend/seeds/createDemoUser.js
@@ -219,7 +221,7 @@ node backend/seeds/createDemoUser.js
 backend/
   app.js         routes and middleware, no listening, so tests can import it
   server.js      loads .env, starts listening, connects to MongoDB
-  demo.js        the whole app on an in-memory database
+  demo.js        the whole app on an in-memory database, also the public demo
   controllers/   auth, message, user request handlers
   middleware/    protectRoute (session check), rateLimit, errors
   models/        User, Message, Conversation, Reminder schemas
