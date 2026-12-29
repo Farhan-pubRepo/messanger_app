@@ -12,6 +12,7 @@ The free tier sleeps when idle, so the first load can take about a minute.
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Atlas-47A248?logo=mongodb&logoColor=white)
 ![Socket.io](https://img.shields.io/badge/Socket.io-4.8-010101?logo=socket.io&logoColor=white)
+[![CI](https://github.com/Farhan-pubRepo/messanger_app/actions/workflows/ci.yml/badge.svg)](https://github.com/Farhan-pubRepo/messanger_app/actions/workflows/ci.yml)
 
 ---
 
@@ -47,6 +48,7 @@ names and usernames.
 - **Real-time messaging** over Socket.io, with live online/offline presence
 - **JWT authentication** stored in httpOnly cookies, so the token is not reachable from JavaScript
 - **An AI chat partner** ("Aria") that replies in conversation, with the last 20 turns as context
+- **Tool calling**: Aria can search older messages and set reminders she sends you later
 - **Live search** that filters contacts by name or username as you type
 - **Locally generated avatars** — initials on a colour derived from the name, no external image host
 
@@ -69,6 +71,36 @@ Two providers are supported behind one switch in `.env`:
 
 Both share the same system prompt and conversation-history builder, so switching is a
 one-line change and nothing else in the app is aware of which one is active.
+
+### Tool calling
+
+Aria has three tools, defined once in `backend/services/ai.tools.js` as JSON Schema and
+converted to each provider's format:
+
+| Tool | What it does |
+|---|---|
+| `search_past_messages(query)` | Searches this conversation in MongoDB, past the 20 messages Aria sees directly |
+| `set_reminder(text, delay_minutes \| remind_at)` | Stores a reminder; Aria sends it as a chat message when it comes due |
+| `get_current_time()` | Returns the date and time in `APP_TIMEZONE`, so "tomorrow at 9am" resolves correctly |
+
+Reply generation is a loop: call the model, run any tools it asks for, send the results
+back, repeat until it answers in text. The loop is capped at 5 rounds, and the last round
+is sent without tools so it always ends in a reply. Tool errors (a time in the past, an
+invalid date) go back to the model as results instead of crashing the request, so it can
+correct itself or explain the problem.
+
+Reminders are stored in MongoDB and sent by a scheduler that checks every 30 seconds, so
+they survive a server restart. Each one is claimed with an atomic `findOneAndUpdate`
+before sending, so it can't go out twice, and a failed send is released for the next check.
+
+Example, running on a local model:
+
+```
+You:  can you remind me tomorrow at 9am to call the dentist
+      → get_current_time()
+      → set_reminder(text: "Call the dentist", remind_at: "2026-12-22T09:00:00-08:00")
+Aria: I've set a reminder for Tuesday, December 22 at 9:00 AM PST.
+```
 
 ---
 
@@ -94,7 +126,8 @@ NODE_ENV=development
 
 # AI partner — "ollama" (free, local) or "anthropic" (paid API)
 AI_PROVIDER=ollama
-OLLAMA_MODEL=llama3.1:8b
+OLLAMA_MODEL=llama3.1:8b      # any Ollama model that supports tools
+APP_TIMEZONE=America/Los_Angeles
 # ANTHROPIC_API_KEY=       # only needed when AI_PROVIDER=anthropic
 ```
 
@@ -115,6 +148,12 @@ Start both halves in separate terminals:
 ```bash
 npm run server                # backend on :5001
 npm run dev --prefix frontend # frontend on :3000
+```
+
+Run the tests:
+
+```bash
+npm test
 ```
 
 Open **http://localhost:3000** — use `localhost`, not `127.0.0.1`. Vite binds IPv6 here,
@@ -145,10 +184,13 @@ node backend/seeds/createDemoUser.js
 ```
 backend/
   controllers/   auth, message, user request handlers
-  models/        User, Message, Conversation schemas
+  models/        User, Message, Conversation, Reminder schemas
   routes/        /api/auth, /api/messages, /api/users
   middleware/    protectRoute — JWT verification
-  services/      ai.service.js — provider-agnostic reply generation
+  services/      ai.service.js — tool loop for both providers
+                 ai.tools.js — tool definitions and executor
+                 reminder.scheduler.js — sends reminders when due
+  tests/         node:test unit tests for the tools, loops and scheduler
   seeds/         createAIFriend.js, createDemoUser.js
   socket/        Socket.io server and userId -> socketId map
 frontend/src/
@@ -195,4 +237,5 @@ filters live and matches usernames as well as display names.
 
 **Backend** — Express, MongoDB/Mongoose, Socket.io, JWT, bcrypt
 **Frontend** — React 18, Vite, Zustand, Tailwind + DaisyUI, React Router
-**AI** — Ollama (local) or the Anthropic API
+**AI** — Ollama (local) or the Anthropic API, with tool calling
+**Testing** — node:test, GitHub Actions
